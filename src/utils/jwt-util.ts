@@ -25,6 +25,7 @@ export const verifyJWT = async (token: string, env: Env): Promise<{ valid: boole
 
 		const jwksUrl = env.JWT_JWKS_URL;
 		if (!jwksUrl) {
+			console.error('[Auth] JWT_JWKS_URL is not configured');
 			return { valid: false, error: 'JWT JWKS URL not configured' };
 		}
 

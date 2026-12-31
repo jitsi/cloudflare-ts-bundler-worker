@@ -1,7 +1,7 @@
 import { createLocalJWKSet, errors, type FlattenedJWSInput, type JSONWebKeySet, type JWSHeaderParameters } from 'jose';
 
 const FRESH_MS = 5 * 60 * 1000;
-/** A caller picks the `kid`, so an unknown one may cause at most one refetch per this interval. */
+/** A caller picks the `kid`, so an unknown one causes no refetch of a key set younger than this. */
 const UNKNOWN_KID_REFETCH_MS = 30 * 1000;
 const FAILED_FETCH_RETRY_MS = 30 * 1000;
 /** Bounded, because a key the issuer removed stays accepted for this long while its JWKS is unreachable. */
@@ -42,13 +42,15 @@ async function loadKeySet(jwksUrl: string, kid: string): Promise<CachedKeySet> {
 	const cached = cache.get(jwksUrl);
 	if (cached && !isFetchDue(cached, kid)) return cached;
 
-	// Concurrent requests each fetch: workerd forbids awaiting another request's I/O.
+	// Concurrent requests each fetch: in workerd, waiters on a shared fetch hang if the request that started it ends first.
 	try {
 		const fetched = toKeySet(await fetchJwks(jwksUrl));
 		cache.set(jwksUrl, fetched);
 		return fetched;
 	} catch (error) {
-		const lastGood = cached && isUsable(cached) ? cached : null;
+		// Read again: a concurrent request may have stored newer keys during this fetch.
+		const latest = cache.get(jwksUrl);
+		const lastGood = latest && isUsable(latest) ? latest : null;
 		console.error('[Auth] JWKS fetch failed:', {
 			jwksUrl,
 			usingCachedKeys: lastGood !== null,

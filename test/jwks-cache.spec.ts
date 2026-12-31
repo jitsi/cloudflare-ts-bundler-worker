@@ -1,5 +1,7 @@
+import { createExecutionContext } from 'cloudflare:test';
 import { exportJWK, generateKeyPair, type JWK, jwtVerify, SignJWT } from 'jose';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { authMiddleware } from '../src/middleware/auth';
 import { __seedJwks, cachedJwks } from '../src/utils/jwks-cache';
 
 const URL_A = 'https://sso-a.test/certs';
@@ -22,6 +24,7 @@ let newKey: Signer;
 let otherRealmKey: Signer;
 let published: Record<string, JWK[] | 'down'>;
 let fetchStub: ReturnType<typeof vi.fn>;
+let errorLog: ReturnType<typeof vi.fn>;
 
 /** Whether a token signed by `by` verifies against the JWKS at `url`; `kid` null leaves it out of the header. */
 async function accepts(by: Signer, { url = URL_A, kid = by.jwk.kid }: { url?: string; kid?: string | null } = {}): Promise<boolean> {
@@ -38,7 +41,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['Date'] });
-	vi.spyOn(console, 'error').mockImplementation(() => {});
+	errorLog = vi.fn();
+	vi.spyOn(console, 'error').mockImplementation(errorLog);
 	__seedJwks(URL_A);
 	__seedJwks(URL_B);
 	published = { [URL_A]: [oldKey.jwk], [URL_B]: [otherRealmKey.jwk] };
@@ -107,6 +111,46 @@ describe('cachedJwks', () => {
 		expect(await accepts(oldKey)).toBe(false);
 	});
 
+	it('does not refetch for an unknown kid within 30 seconds', async () => {
+		await accepts(oldKey);
+		vi.advanceTimersByTime(29 * SECOND);
+		expect(await accepts(newKey)).toBe(false);
+		expect(fetchStub).toHaveBeenCalledTimes(1);
+	});
+
+	it('neither drops the good keys nor retries within 30 seconds when an unknown kid arrives during an outage', async () => {
+		await accepts(oldKey);
+		published[URL_A] = 'down';
+		vi.advanceTimersByTime(30 * SECOND);
+		expect(await accepts(newKey)).toBe(false);
+		expect(await accepts(oldKey)).toBe(true);
+		vi.advanceTimersByTime(29 * SECOND);
+		expect(await accepts(newKey)).toBe(false);
+		expect(fetchStub).toHaveBeenCalledTimes(2);
+	});
+
+	it('accepts the last good keys until 1 hour after they were fetched', async () => {
+		await accepts(oldKey);
+		published[URL_A] = 'down';
+		vi.advanceTimersByTime(60 * MINUTE - SECOND);
+		expect(await accepts(oldKey)).toBe(true);
+		vi.advanceTimersByTime(SECOND);
+		expect(await accepts(oldKey)).toBe(false);
+	});
+
+	it('uses keys a concurrent request stored while its own fetch was failing', async () => {
+		let failFirst = (_: Response) => {};
+		const slow = new Promise<Response>((resolve) => {
+			failFirst = resolve;
+		});
+		fetchStub.mockImplementationOnce(() => slow);
+		const first = accepts(oldKey);
+		await vi.waitFor(() => expect(fetchStub).toHaveBeenCalledTimes(1));
+		expect(await accepts(oldKey)).toBe(true);
+		failFirst(new Response('unavailable', { status: 503 }));
+		expect(await first).toBe(true);
+	});
+
 	it('refuses every token while it has never read the JWKS, and recovers at once', async () => {
 		published[URL_A] = 'down';
 		expect(await accepts(oldKey)).toBe(false);
@@ -130,6 +174,7 @@ describe('cachedJwks', () => {
 	});
 
 	it('refuses a token signed by another key under a published kid', async () => {
+		published[URL_A] = [oldKey.jwk, newKey.jwk];
 		expect(await accepts(newKey, { kid: '1' })).toBe(false);
 	});
 
@@ -138,5 +183,27 @@ describe('cachedJwks', () => {
 		expect(await accepts(otherRealmKey, { url: URL_B })).toBe(true);
 		expect(await accepts(otherRealmKey, { url: URL_A })).toBe(false);
 		expect(await accepts(oldKey, { url: URL_B })).toBe(false);
+	});
+});
+
+describe('authMiddleware', () => {
+	const ISSUER = 'https://sso-a.test';
+
+	async function status(by: Signer, issuer: string, overrides: Partial<Env> = {}): Promise<number | undefined> {
+		const token = await new SignJWT({}).setIssuer(issuer).setProtectedHeader({ alg: 'RS256', kid: '1' }).sign(by.privateKey);
+		const request = new Request('https://worker.test/', { headers: { Authorization: `Bearer ${token}` } });
+		const env = { AUTH_ENABLED: 'true', JWT_ISSUER: ISSUER, JWT_JWKS_URL: URL_A, ...overrides } as Env;
+		return (await authMiddleware(request, env, createExecutionContext()))?.status;
+	}
+
+	it('lets through only a token from the configured issuer, signed by its key', async () => {
+		expect(await status(oldKey, ISSUER)).toBeUndefined();
+		expect(await status(oldKey, 'https://evil.test')).toBe(401);
+		expect(await status(newKey, ISSUER)).toBe(401);
+	});
+
+	it('refuses every token and logs an error when JWT_JWKS_URL is not set', async () => {
+		expect(await status(oldKey, ISSUER, { JWT_JWKS_URL: undefined })).toBe(401);
+		expect(errorLog).toHaveBeenCalledWith('[Auth] JWT_JWKS_URL is not configured');
 	});
 });

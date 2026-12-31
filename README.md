@@ -64,7 +64,7 @@ The worker uses the following environment variables:
 | `JWT_ISSUER` | Expected issuer claim in JWT tokens | Only when `AUTH_ENABLED=true` | - |
 | `JWT_JWKS_URL` | URL of the issuer's JSON Web Key Set (JWKS). The Worker selects the key by the `kid` of the token | Only when `AUTH_ENABLED=true` | - |
 
-**Note:** The Worker caches the key set in memory for 5 minutes. A token with an unknown `kid` causes a new request, at most once per 30 seconds. If a request fails, the last good keys stay in use for up to 1 hour. A token without a `kid` is refused.
+**Note:** Each Worker isolate caches the key set in memory for 5 minutes. A token with an unknown `kid` causes a new request only if the cached key set is at least 30 seconds old. Concurrent requests can each fetch the key set. If a request fails, the last good keys stay in use until 1 hour after they were fetched. A token without a `kid` is refused.
 
 **Security Consideration:** By default, authentication is **disabled** for easier development and testing. For production deployments, it's recommended to set `AUTH_ENABLED=true` to protect your endpoints.
 
