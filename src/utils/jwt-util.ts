@@ -1,4 +1,5 @@
-import { importSPKI, type JWTPayload, jwtVerify } from 'jose';
+import { type JWTPayload, jwtVerify } from 'jose';
+import { cachedJwks } from './jwks-cache';
 
 /**
  * Verify JWT token with signature validation
@@ -22,14 +23,13 @@ export const verifyJWT = async (token: string, env: Env): Promise<{ valid: boole
 			return { valid: false, error: 'JWT issuer not configured' };
 		}
 
-		const publicKeyPem = env.PUBLIC_KEY;
-		if (!publicKeyPem) {
-			return { valid: false, error: 'Public key not found' };
+		const jwksUrl = env.JWT_JWKS_URL;
+		if (!jwksUrl) {
+			console.error('[Auth] JWT_JWKS_URL is not configured');
+			return { valid: false, error: 'JWT JWKS URL not configured' };
 		}
 
-		const publicKey = await importSPKI(publicKeyPem, 'RS256');
-
-		const { payload } = await jwtVerify(token, publicKey, {
+		const { payload } = await jwtVerify(token, cachedJwks(jwksUrl), {
 			issuer: expectedIssuer,
 			algorithms: ['RS256'],
 		});

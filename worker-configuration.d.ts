@@ -7,7 +7,7 @@ declare namespace Cloudflare {
 	}
 	interface Env {
 		JWT_ISSUER: string;
-		PUBLIC_KEY: string;
+		JWT_JWKS_URL: string;
 		AUTH_ENABLED: string;
 	}
 }
@@ -16,7 +16,7 @@ type StringifyValues<EnvType extends Record<string, unknown>> = {
 	[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;
 };
 declare namespace NodeJS {
-	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "JWT_ISSUER" | "PUBLIC_KEY" | "AUTH_ENABLED">> {}
+	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "JWT_ISSUER" | "JWT_JWKS_URL" | "AUTH_ENABLED">> {}
 }
 
 // Begin runtime types

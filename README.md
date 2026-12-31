@@ -62,9 +62,9 @@ The worker uses the following environment variables:
 |----------|-------------|----------|---------|
 | `AUTH_ENABLED` | Enable/disable JWT authentication. Set to `'true'` to enable. | No | `false` (disabled) |
 | `JWT_ISSUER` | Expected issuer claim in JWT tokens | Only when `AUTH_ENABLED=true` | - |
-| `PUBLIC_KEY` | RSA public key in PEM format (SPKI) for JWT signature verification | Only when `AUTH_ENABLED=true` | - |
+| `JWT_JWKS_URL` | URL of the issuer's JSON Web Key Set (JWKS). The Worker selects the key by the `kid` of the token | Only when `AUTH_ENABLED=true` | - |
 
-**Note:** The `PUBLIC_KEY` is a _public_ key and is not sensitive data. Only the corresponding _private_ key (used to sign tokens) needs to be kept secret.
+**Note:** Each Worker isolate caches the key set in memory for 5 minutes. A token with an unknown `kid` causes a new request only if the cached key set is at least 30 seconds old. Concurrent requests can each fetch the key set. If a request fails, the last good keys stay in use until 1 hour after they were fetched. A token without a `kid` is refused.
 
 **Security Consideration:** By default, authentication is **disabled** for easier development and testing. For production deployments, it's recommended to set `AUTH_ENABLED=true` to protect your endpoints.
 
@@ -78,9 +78,7 @@ The worker uses the following environment variables:
 2. Edit `.dev.vars` with your actual values:
    ```bash
    JWT_ISSUER=https://your-auth-server.com
-   PUBLIC_KEY=-----BEGIN PUBLIC KEY-----
-   Your actual RSA public key here
-   -----END PUBLIC KEY-----
+   JWT_JWKS_URL=https://your-auth-server.com/.well-known/jwks.json
    ```
 
 3. Start the dev server (it will automatically load `.dev.vars`):
@@ -99,10 +97,10 @@ wrangler secret put AUTH_ENABLED
 
 # Set JWT configuration (required when AUTH_ENABLED=true)
 wrangler secret put JWT_ISSUER
-wrangler secret put PUBLIC_KEY
+wrangler secret put JWT_JWKS_URL
 
 # Or set as regular environment variables
-wrangler deploy --var AUTH_ENABLED:true --var JWT_ISSUER:https://your-auth-server.com
+wrangler deploy --var AUTH_ENABLED:true --var JWT_ISSUER:https://your-auth-server.com --var JWT_JWKS_URL:https://your-auth-server.com/.well-known/jwks.json
 ```
 
 Alternatively, use the Cloudflare dashboard to set environment variables in your worker settings.
@@ -204,7 +202,6 @@ npm run deploy
 - [ ] 📦 Multiple files support - Bundle entire TypeScript projects with multiple files and dependencies
 - [ ] 📊 Compilation performance metrics and caching
 - [ ] 🔧 Custom esbuild configuration options
-- [ ] 🔐 JWKS or ASAP-style (Key by Hash Method) support to improve JWT authentication with key rotation
 
 ## License
 
