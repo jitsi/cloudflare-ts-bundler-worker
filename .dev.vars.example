@@ -9,8 +9,4 @@ AUTH_ENABLED=true
 
 # JWT Configuration (only required when AUTH_ENABLED=true)
 JWT_ISSUER=https://your-auth-server.com
-PUBLIC_KEY=-----BEGIN PUBLIC KEY-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAn4p8qPqs3JRWyVhNm8BO
-ExamplePublicKeyDataHereReplaceWithYourActualPublicKey123456789
-AQIDAQAB
------END PUBLIC KEY-----
+JWT_JWKS_URL=https://your-auth-server.com/.well-known/jwks.json
